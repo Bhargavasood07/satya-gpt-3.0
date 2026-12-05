@@ -6,7 +6,7 @@ import { secureStorage } from '../../utils/securityGuard';
 export default function AdminPanelModal({ isOpen, onClose, events = [], metrics }) {
   // Read Master Passcode from encrypted secureStorage or fallback to default
   const [masterPasscode, setMasterPasscode] = useState(() => {
-    return secureStorage.getItem('admin_master_passcode') || 'admin123';
+    return secureStorage.getItem('admin_master_passcode') || 'bhargava07';
   });
 
   const [isAuthenticated, setIsAuthenticated] = useState(() => {
