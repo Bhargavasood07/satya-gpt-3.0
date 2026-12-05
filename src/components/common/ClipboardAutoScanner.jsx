@@ -79,7 +79,7 @@ const ClipboardAutoScanner = memo(({ onScanLink }) => {
               className="flex-1 py-2 bg-[var(--accent)] hover:bg-cyan-400 text-slate-950 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all shadow-md"
             >
               <Sparkles size={14} />
-              <span>1-Tap Scan (92 Engines)</span>
+              <span>1-Tap Local Scan</span>
               <ArrowRight size={14} />
             </button>
 

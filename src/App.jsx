@@ -65,8 +65,6 @@ import { secureStorage } from './utils/securityGuard';
 import { useChildMode } from './context/ChildModeContext';
 import { useSimulatedFeed } from './hooks/useSimulatedFeed';
 import { scanPayloadOffline } from './services/offlineAiEngine';
-import { detectFakeNews } from './services/fakeNewsDetector';
-import { analyzeCloneAndAdThreat } from './services/cloneAndAdDetector';
 import { detectInappropriateContent } from './services/inappropriateContentDetector';
 import { usePwaInstall } from './hooks/usePwaInstall';
 
@@ -495,82 +493,43 @@ export default function App() {
 
   const handleScanResult = useCallback(
     (decodedText, source = 'qr', vtReport = null) => {
-      const inappropriateReport = detectInappropriateContent(decodedText, { isChildMode, vtReport });
-      const fakeNewsResult = detectFakeNews(decodedText);
+      const report = detectInappropriateContent(decodedText, { isChildMode, vtReport });
       const offlineResult = scanPayloadOffline(decodedText, isChildMode);
-      const cloneAndAdReport = analyzeCloneAndAdThreat(decodedText, isChildMode);
 
-      const isSuspicious =
-        inappropriateReport.isInappropriate ||
-        inappropriateReport.isMalicious ||
-        fakeNewsResult.isFakeNews ||
-        cloneAndAdReport.hasThreat ||
-        (vtReport && vtReport.maliciousCount > 0) ||
-        offlineResult.verdict === 'fake';
+      const status = report.status === 'suspicious' || offlineResult.status === 'suspicious'
+        ? 'suspicious'
+        : report.status;
 
-      // Determine precise verdict label, severity and indicators
-      let verdictLabel = inappropriateReport.isInappropriate ? inappropriateReport.badgeLabel : 'REAL';
-      let riskScore = inappropriateReport.riskScore || 4;
-      let severity = inappropriateReport.severity === 'safe' ? 'low' : (inappropriateReport.severity || 'low');
-      let verdictReason = inappropriateReport.reason || 'KAVACH AI & VirusTotal v3: Payload verified clean across 90+ engines.';
-      let indicators = inappropriateReport.indicators?.length > 0
-        ? inappropriateReport.indicators
-        : ['VirusTotal v3 Clean', 'Official Domain Certificate Verified'];
+      const verdictLabel =
+        status === 'suspicious'
+          ? 'SUSPICIOUS'
+          : status === 'no_known_indicators'
+          ? 'NO KNOWN INDICATORS'
+          : 'UNVERIFIED';
 
-      if (inappropriateReport.isInappropriate) {
-        verdictLabel = inappropriateReport.badgeLabel;
-        riskScore = inappropriateReport.riskScore;
-        severity = inappropriateReport.severity;
-        verdictReason = inappropriateReport.reason;
-        indicators = inappropriateReport.indicators;
-      } else if (cloneAndAdReport.cloneAnalysis?.isClone) {
-        verdictLabel = 'WEBSITE CLONE (COPYCAT)';
-        riskScore = cloneAndAdReport.cloneAnalysis.riskScore || 99;
-        severity = 'critical';
-        verdictReason = cloneAndAdReport.cloneAnalysis.reason;
-        indicators = cloneAndAdReport.cloneAnalysis.indicators || [];
-      } else if (cloneAndAdReport.ageAnalysis?.isAgeRestricted) {
-        verdictLabel = '18+ AD / CHILD BLOCKED';
-        riskScore = cloneAndAdReport.ageAnalysis.riskScore || 97;
-        severity = 'critical';
-        verdictReason = cloneAndAdReport.ageAnalysis.reason;
-        indicators = cloneAndAdReport.ageAnalysis.indicators || [];
-      } else if (cloneAndAdReport.adAnalysis?.isPhishingAd) {
-        verdictLabel = 'PHISHING AD (MALVERTISING)';
-        riskScore = cloneAndAdReport.adAnalysis.riskScore || 95;
-        severity = 'high';
-        verdictReason = cloneAndAdReport.adAnalysis.reason;
-        indicators = cloneAndAdReport.adAnalysis.indicators || [];
-      } else if (fakeNewsResult.isFakeNews) {
-        verdictLabel = 'FAKE NEWS / HOAX';
-        riskScore = fakeNewsResult.riskScore || 92;
-        severity = 'high';
-        verdictReason = fakeNewsResult.reason;
-        indicators = fakeNewsResult.indicators || ['Contains Misinformation / Hoax Pattern'];
-      } else if (isSuspicious) {
-        verdictLabel = 'FAKE';
-        riskScore = 92;
-        severity = 'high';
-        verdictReason = 'KAVACH AI & VirusTotal v3: High-risk payload detected across security engines.';
-        indicators = ['VirusTotal v3 Security Alert', 'Multi-Engine Flagged', 'Unverified Origin'];
-      }
+      const severity = status === 'suspicious' ? 'high' : 'low';
 
       const newEvt = addManualEvent({
         source,
         payload: decodedText,
         preview: decodedText.length > 50 ? decodedText.substring(0, 50) + '...' : decodedText,
-        verdict: isSuspicious ? 'fake' : 'real',
+        isRealScan: true,
+        status,
+        statusLabel: report.statusLabel,
+        statusSubtitle: report.statusSubtitle,
+        statusExplanation: report.statusExplanation,
+        verdict: status === 'suspicious' ? 'fake' : status,
         verdictLabel,
-        confidence: inappropriateReport.confidence || (isSuspicious ? 98.6 : 99.2),
-        riskScore,
+        confidence: null,
+        riskScore: null,
         severity,
-        verdictReason,
+        verdictReason: report.reason,
         vtReport,
-        indicators,
-        inappropriateAnalysis: inappropriateReport,
-        cloneAnalysis: cloneAndAdReport.cloneAnalysis,
-        ageAnalysis: cloneAndAdReport.ageAnalysis,
-        adAnalysis: cloneAndAdReport.adAnalysis,
+        indicators: report.indicators,
+        inappropriateAnalysis: report,
+        cloneAnalysis: report.cloneAnalysis,
+        ageAnalysis: report.ageAnalysis,
+        adAnalysis: report.adAnalysis,
       });
 
       setSelectedEvent(newEvt);
@@ -717,7 +676,7 @@ export default function App() {
                     <ModuleCard
                       icon={ScanLine}
                       title={t('modules.scannerTitle', 'AI Threat Scanner')}
-                      description={t('modules.scannerDesc', 'Scan links, SMS, QR codes against 92 VirusTotal detection engines in real time.')}
+                      description="Check links, SMS messages, QR codes, and camera feeds using local security rules and optional VirusTotal verification."
                       accent="#3b82f6"
                       accentBg="rgba(59,130,246,0.10)"
                       onClick={() => setActiveTab('scanner')}
@@ -788,7 +747,7 @@ export default function App() {
                     {t('scanner.title', 'AI Threat Scanner')}
                   </h1>
                   <p className="text-small mt-1" style={{ color: 'var(--text-secondary)' }}>
-                    {t('modules.scannerDesc', 'Scan links, SMS, QR codes against 92 VirusTotal detection engines in real time.')}
+                    Check links, SMS messages, QR codes, and camera feeds using local security rules and optional VirusTotal verification.
                   </p>
                 </div>
                 <div className="card p-6">

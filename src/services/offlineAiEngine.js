@@ -1,79 +1,75 @@
 /**
- * Ultra-Optimized Offline Edge AI Threat Detector Service (Works 100% Without Internet Connection)
- * SATYA-GPT v6.2 — Zero Lag & Instant Edge AI Decisioning
+ * Local Offline Edge Heuristic Engine (Pattern matching only)
+ * Operates 100% locally without external API calls or fabricated engine counts.
  */
 
-import { analyzeCloneAndAdThreat } from './cloneAndAdDetector';
+import { analyzeCloneAndAdThreat } from './cloneAndAdDetector.js';
 
-// Offline Signature Database
+// Local Heuristic Signature Patterns
 const OFFLINE_THREAT_PATTERNS = [
-  { pattern: /sbi-kyc|pan-update|apk-install|lottery|free-coins|robux|bank-verify|aadhar-link/i, score: 96, category: 'Phishing Scam' },
-  { pattern: /\.xyz$|\.tk$|\.top$|\.work$|\.cc$|\.cn$|\.fit$/i, score: 92, category: 'High Risk Unverified TLD' },
-  { pattern: /http:\/\/192\.|http:\/\/10\.|http:\/\/172\.|http:\/\/localhost/i, score: 88, category: 'Internal IP / Localhost Redirect' },
-  { pattern: /disconnect|electricity|bill-update|power-cut|light-cut/i, score: 94, category: 'Utility Bill Disconnection Scam' },
-  { pattern: /win ₹|won ₹|claim ₹|reward ₹|lucky draw|cash prize/i, score: 90, category: 'Lottery Prize Bait' },
-  { pattern: /instant loan|no documentation loan|instant ₹\d+ credit|zero interest loan/i, score: 93, category: 'Predatory Illegal Loan App Trap' },
-  { pattern: /share otp|tell otp|verify otp|bank officer calling/i, score: 97, category: 'OTP Fraud Directive' },
+  { pattern: /sbi-kyc|pan-update|apk-install|lottery|free-coins|robux|bank-verify|aadhar-link/i, category: 'Phishing / Lure Keywords' },
+  { pattern: /\.xyz$|\.tk$|\.top$|\.work$|\.cc$|\.fit$/i, category: 'High-Risk Disposable TLD' },
+  { pattern: /http:\/\/192\.|http:\/\/10\.|http:\/\/172\.|http:\/\/localhost/i, category: 'Internal IP / Localhost Redirect' },
+  { pattern: /disconnect|electricity.*bill|bill-update|power-cut|light-cut/i, category: 'Utility Disconnection Threat Pattern' },
+  { pattern: /win ₹|won ₹|claim ₹|reward ₹|lucky draw|cash prize/i, category: 'Prize / Lottery Bait Pattern' },
+  { pattern: /instant loan|no documentation loan|instant ₹\d+ credit|zero interest loan/i, category: 'Instant Loan Solicitation Pattern' },
+  { pattern: /share otp|tell otp|verify otp|bank officer calling/i, category: 'OTP Solicitation Pattern' },
 ];
 
 /**
- * Scan payload using 100% offline edge AI heuristics in under 2 milliseconds
+ * Scan payload using local heuristics only.
+ * Returns 'suspicious' if a local rule matches, otherwise 'unverified'.
  */
 export const scanPayloadOffline = (payloadText = '', isChildMode = false) => {
-  if (!payloadText) return { success: false, error: 'Empty payload' };
+  if (!payloadText || !String(payloadText).trim()) {
+    return { success: false, status: 'unverified', error: 'Empty payload' };
+  }
 
-  const cleanText = payloadText.trim();
+  const cleanText = String(payloadText).trim();
 
-  // 1. Check for Website Clones, 18+ Ads (Minor Protection), and Malvertising
+  // 1. Check Website Clones, 18+ Ads, and Malvertising heuristics
   const cloneAndAdReport = analyzeCloneAndAdThreat(cleanText, isChildMode);
   if (cloneAndAdReport.hasThreat) {
     return {
       success: true,
       isOffline: true,
-      verdict: 'fake',
+      isRealApi: false,
+      status: 'suspicious',
       verdictLabel: cloneAndAdReport.verdictLabel,
-      riskScore: cloneAndAdReport.riskScore,
       category: cloneAndAdReport.primaryThreatType,
       reason: cloneAndAdReport.reason,
       indicators: cloneAndAdReport.indicators,
       cloneAnalysis: cloneAndAdReport.cloneAnalysis,
       ageAnalysis: cloneAndAdReport.ageAnalysis,
       adAnalysis: cloneAndAdReport.adAnalysis,
-      enginesChecked: 92,
-      maliciousCount: 24,
+      localRulesChecked: OFFLINE_THREAT_PATTERNS.length + 3,
     };
   }
-  let matchedPattern = null;
 
   for (let i = 0; i < OFFLINE_THREAT_PATTERNS.length; i++) {
     const item = OFFLINE_THREAT_PATTERNS[i];
     if (item.pattern.test(cleanText)) {
-      matchedPattern = item;
-      break;
+      return {
+        success: true,
+        isOffline: true,
+        isRealApi: false,
+        status: 'suspicious',
+        category: item.category,
+        reason: `Local heuristic rule matched: ${item.category}.`,
+        indicators: [`Matched local pattern rule: ${item.category}`],
+        localRulesChecked: OFFLINE_THREAT_PATTERNS.length + 3,
+      };
     }
-  }
-
-  if (matchedPattern) {
-    return {
-      success: true,
-      isOffline: true,
-      verdict: 'fake',
-      riskScore: matchedPattern.score,
-      category: matchedPattern.category,
-      reason: `Offline Edge AI Engine: High risk pattern detected (${matchedPattern.category}).`,
-      enginesChecked: 92,
-      maliciousCount: 18,
-    };
   }
 
   return {
     success: true,
     isOffline: true,
-    verdict: 'real',
-    riskScore: 2,
-    category: 'Clean Verified',
-    reason: 'Offline Edge AI Engine: No malicious heuristics matched in local signature vault.',
-    enginesChecked: 92,
-    maliciousCount: 0,
+    isRealApi: false,
+    status: 'unverified',
+    category: 'Unverified',
+    reason: 'No malicious patterns matched in local heuristic rules; external verification not performed.',
+    indicators: [],
+    localRulesChecked: OFFLINE_THREAT_PATTERNS.length + 3,
   };
 };

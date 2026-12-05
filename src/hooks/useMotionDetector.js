@@ -1,22 +1,20 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 
 /**
- * Optimized AI Motion Detector & Spatial Threat Radar
- * Performance-tuned: Only active when camera is live; throttled to 8fps to eliminate device heat & CPU load.
+ * Pure Motion Measurement Hook
+ * Measures pixel frame-difference and device accelerometer/orientation changes.
+ * Strictly reports motion levels only — does not emit security or authenticity verdicts.
  */
 export default function useMotionDetector(videoRef, isCameraActive) {
   const [motionData, setMotionData] = useState({
     motionScore: 0,
-    motionStatus: 'STABLE',
+    motionStatus: 'IDLE',
     alpha: 0,
     beta: 0,
     gamma: 0,
     posX: 50,
     posY: 50,
-    verdict: 'REAL',
-    verdictConfidence: 99.4,
-    threatDetected: false,
-    alertMessage: 'REAL SAFE ENVIRONMENT',
+    sensorActive: false,
   });
 
   const canvasRef = useRef(null);
@@ -25,13 +23,22 @@ export default function useMotionDetector(videoRef, isCameraActive) {
   const lastSensorTimeRef = useRef(0);
   const lastFrameTimeRef = useRef(0);
 
-  // 1. Device Sensor Motion Listener (Only active when camera is active, throttled to 8fps)
+  // 1. Device Sensor Motion Listener (Only active when camera is live, throttled to ~8fps)
   useEffect(() => {
-    if (!isCameraActive) return;
+    if (!isCameraActive) {
+      prevFrameRef.current = null;
+      setMotionData((prev) => ({
+        ...prev,
+        motionScore: 0,
+        motionStatus: 'IDLE',
+        sensorActive: false,
+      }));
+      return;
+    }
 
     const handleDeviceMotion = (e) => {
       const now = performance.now();
-      if (now - lastSensorTimeRef.current < 120) return; // 8fps max throttle
+      if (now - lastSensorTimeRef.current < 120) return;
       lastSensorTimeRef.current = now;
 
       const acc = e.accelerationIncludingGravity || e.acceleration;
@@ -42,7 +49,7 @@ export default function useMotionDetector(videoRef, isCameraActive) {
 
       setMotionData((prev) => {
         const newScore = Math.min(100, Math.round(deltaAcc * 15));
-        const status = newScore > 50 ? 'HIGH_TURBULENCE' : newScore > 20 ? 'SCANNING_MOTION' : 'STABLE';
+        const status = newScore > 50 ? 'HIGH_MOTION' : newScore > 20 ? 'MODERATE_MOTION' : 'STABLE';
         const posX = Math.max(10, Math.min(90, prev.posX + (acc.x || 0) * 1.5));
         const posY = Math.max(10, Math.min(90, prev.posY - (acc.y || 0) * 1.5));
 
@@ -52,6 +59,7 @@ export default function useMotionDetector(videoRef, isCameraActive) {
           motionStatus: status,
           posX,
           posY,
+          sensorActive: true,
         };
       });
     };
@@ -85,18 +93,18 @@ export default function useMotionDetector(videoRef, isCameraActive) {
     };
   }, [isCameraActive]);
 
-  // 2. Video Frame Difference Motion Analysis (Throttled to 5fps, 0 CPU drain)
+  // 2. Video Frame Difference Motion Measurement (Throttled to ~5fps)
   const analyzeFrameMotion = useCallback(() => {
     if (!videoRef?.current || !isCameraActive) return;
 
     const video = videoRef.current;
-    if (video.readyState !== 4) {
+    if (video.readyState < 2) {
       animFrameRef.current = requestAnimationFrame(analyzeFrameMotion);
       return;
     }
 
     const now = performance.now();
-    if (now - lastFrameTimeRef.current < 200) { // 5fps max
+    if (now - lastFrameTimeRef.current < 200) {
       animFrameRef.current = requestAnimationFrame(analyzeFrameMotion);
       return;
     }
@@ -123,24 +131,18 @@ export default function useMotionDetector(videoRef, isCameraActive) {
           const pixelMotionScore = Math.min(100, Math.round(diff / 300));
 
           setMotionData((prev) => {
-            const combinedScore = Math.max(prev.motionScore, pixelMotionScore);
-            const isHighRisk = combinedScore > 75;
-
+            const motionStatus =
+              pixelMotionScore > 50 ? 'HIGH_MOTION' : pixelMotionScore > 20 ? 'MODERATE_MOTION' : 'STABLE';
             return {
               ...prev,
-              motionScore: combinedScore,
-              verdict: isHighRisk ? 'FAKE' : 'REAL',
-              threatDetected: isHighRisk,
-              verdictConfidence: isHighRisk ? 94.8 : 99.4,
-              alertMessage: isHighRisk
-                ? '⚠️ MOTION ALERT: SUSPICIOUS DISRUPTION DETECTED (FAKE)'
-                : '✅ MOTION VERDICT: STABLE SAFE ENVIRONMENT (REAL)',
+              motionScore: pixelMotionScore,
+              motionStatus,
             };
           });
         }
         prevFrameRef.current = frameData;
-      } catch (e) {
-        // Safe catch for canvas read errors
+      } catch {
+        // Safe catch for transient canvas read errors
       }
     }
 
@@ -150,11 +152,15 @@ export default function useMotionDetector(videoRef, isCameraActive) {
   useEffect(() => {
     if (isCameraActive) {
       animFrameRef.current = requestAnimationFrame(analyzeFrameMotion);
-    } else {
-      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+    } else if (animFrameRef.current) {
+      cancelAnimationFrame(animFrameRef.current);
+      animFrameRef.current = null;
     }
     return () => {
-      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+      if (animFrameRef.current) {
+        cancelAnimationFrame(animFrameRef.current);
+        animFrameRef.current = null;
+      }
     };
   }, [isCameraActive, analyzeFrameMotion]);
 

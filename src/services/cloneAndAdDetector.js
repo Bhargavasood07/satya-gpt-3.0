@@ -399,9 +399,9 @@ export function analyzeCloneAndAdThreat(payload, isChildMode = false) {
 
   const isThreat = cloneResult.isClone || ageResult.isAgeRestricted || adResult.isPhishingAd;
 
-  let primaryThreatType = 'CLEAN';
-  let verdictLabel = 'REAL';
-  let primaryReason = 'Verified clean across security heuristics.';
+  let primaryThreatType = 'UNVERIFIED';
+  let verdictLabel = 'UNVERIFIED';
+  let primaryReason = 'No suspicious clone, age-restricted, or malvertising patterns matched in local heuristics.';
   let combinedIndicators = [];
   let maxRiskScore = 0;
 

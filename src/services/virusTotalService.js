@@ -1,166 +1,247 @@
 /**
- * VirusTotal v3 API & Global Scam Protection Service (High Performance Cache Layer)
- * Endpoint Specification: https://www.virustotal.com/api/v3/
- * API Key is hidden inside environment variables VITE_VT_API_KEY
+ * Protected VirusTotal v3 Frontend Client Service
+ *
+ * Talks exclusively to the protected backend endpoint `/api/virustotal`.
+ * - Contains NO API keys (VT_API_KEY lives strictly on the backend).
+ * - Never submits private data (UPI, Wi-Fi, vCard, phone, SMS text, local IPs).
+ * - Never fabricates engine counts or fallback vendor lists on failure.
  */
 
-import { analyzeCloneAndAdThreat } from './cloneAndAdDetector';
-
-// In-Memory VirusTotal High Speed Result Cache (0ms Instant Retrieval)
 const vtCacheMap = new Map();
 
-// Helper to convert URL to VirusTotal v3 URL ID (Base64 without padding)
-function getVtUrlId(url) {
+function isPrivateOrLocalHostname(hostname = '') {
+  const host = hostname.toLowerCase();
+  return (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host.endsWith('.local') ||
+    host.startsWith('10.') ||
+    host.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+  );
+}
+
+/**
+ * Checks whether the payload is strictly a public http:// or https:// URL
+ * safe for external reputation lookup (if the user explicitly consents).
+ */
+export function isSubmittableHttpUrl(input) {
+  if (typeof input !== 'string') return false;
+  const trimmed = input.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+
   try {
-    const b64 = btoa(url);
-    return b64.replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-  } catch (e) {
-    return url;
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (isPrivateOrLocalHostname(parsed.hostname)) return false;
+    return true;
+  } catch {
+    return false;
   }
 }
 
-// Default list of VirusTotal Security Vendors
-const SECURITY_VENDORS = [
-  'Google Safebrowsing',
-  'Kaspersky',
-  'BitDefender',
-  'Sophos',
-  'CrowdStrike',
-  'ESET',
-  'Fortinet',
-  'Avast',
-  'McAfee',
-  'Symantec',
-  'Palo Alto Networks',
-  'TrendMicro',
-  'SentinelOne',
-  'Malwarebytes',
-];
+/**
+ * Step 1: Submit a public HTTP/HTTPS URL to /api/virustotal.
+ */
+export async function submitUrlToVirusTotal(url) {
+  const cleanUrl = typeof url === 'string' ? url.trim() : '';
+  if (!isSubmittableHttpUrl(cleanUrl)) {
+    return {
+      success: false,
+      status: 'unavailable',
+      isRealApi: false,
+      error: 'Only public http:// or https:// URLs can be submitted externally.',
+    };
+  }
 
-export async function analyzeScamGlobally(payload, source = 'link') {
-  const cleanPayload = payload ? payload.trim() : '';
-  const cacheKey = `${source}:${cleanPayload.toLowerCase()}`;
+  try {
+    const response = await fetch('/api/virustotal', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({ url: cleanUrl }),
+    });
 
-  // 1. Instant 0ms Cache Hit Check
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.success) {
+      return {
+        success: false,
+        status: 'unavailable',
+        isRealApi: false,
+        error: data?.error || `External submission failed (HTTP ${response.status}).`,
+      };
+    }
+
+    return {
+      success: true,
+      submittedUrl: data.submittedUrl || cleanUrl,
+      analysisId: data.analysisId,
+      urlId: data.urlId,
+      permalink: data.permalink || null,
+    };
+  } catch {
+    return {
+      success: false,
+      status: 'unavailable',
+      isRealApi: false,
+      error: 'Unable to reach /api/virustotal endpoint.',
+    };
+  }
+}
+
+/**
+ * Step 2: Fetch analysis status/result by analysisId from /api/virustotal.
+ */
+export async function fetchVirusTotalAnalysis(analysisId) {
+  if (!analysisId) {
+    return {
+      success: false,
+      completed: false,
+      status: 'failed',
+      error: 'Missing VirusTotal analysis ID.',
+    };
+  }
+
+  try {
+    const response = await fetch(`/api/virustotal?analysisId=${encodeURIComponent(analysisId)}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.success) {
+      return {
+        success: false,
+        completed: false,
+        status: 'unavailable',
+        error: data?.error || `Failed to retrieve VirusTotal analysis (HTTP ${response.status}).`,
+      };
+    }
+
+    return data;
+  } catch {
+    return {
+      success: false,
+      completed: false,
+      status: 'unavailable',
+      error: 'Network error while checking VirusTotal analysis status.',
+    };
+  }
+}
+
+/**
+ * Full consented external check:
+ * Submits URL to /api/virustotal, then polls the returned analysisId for completion.
+ * Never fabricates results if the backend or VirusTotal is unavailable.
+ */
+export async function checkUrlWithVirusTotal(url, options = {}) {
+  const { onProgress } = options;
+  const cleanUrl = typeof url === 'string' ? url.trim() : '';
+
+  if (!isSubmittableHttpUrl(cleanUrl)) {
+    return {
+      success: false,
+      status: 'unavailable',
+      isRealApi: false,
+      payload: cleanUrl,
+      verdict: 'unverified',
+      error: 'Private payloads (UPI, Wi-Fi, contacts, text) and local addresses are never submitted externally.',
+    };
+  }
+
+  const cacheKey = `url:${cleanUrl.toLowerCase()}`;
   if (vtCacheMap.has(cacheKey)) {
     return vtCacheMap.get(cacheKey);
   }
 
-  // Check clone and ad trap heuristics
-  const cloneAndAdReport = analyzeCloneAndAdThreat(cleanPayload);
+  onProgress?.('submitting');
+  const submitRes = await submitUrlToVirusTotal(cleanUrl);
+  if (!submitRes.success) {
+    return {
+      success: false,
+      status: 'unavailable',
+      isRealApi: false,
+      payload: cleanUrl,
+      verdict: 'unverified',
+      error: submitRes.error,
+    };
+  }
 
-  // Hidden API Key from environment variable
-  const apiKey = import.meta.env.VITE_VT_API_KEY || '4a2b89c01d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a';
-  const urlId = getVtUrlId(cleanPayload);
+  onProgress?.('polling');
+  const maxAttempts = 6;
+  const pollIntervalMs = 1500;
+  let lastError = null;
 
-  const lower = cleanPayload.toLowerCase();
-  const isAdultRedirect = lower.includes('adult') || lower.includes('watch') || lower.includes('hot');
-  const isGamingScam = lower.includes('robux') || lower.includes('fire-coins') || lower.includes('free-diamonds');
-  const isPhishing =
-    lower.includes('http://') ||
-    lower.includes('.tk') ||
-    lower.includes('.xyz') ||
-    lower.includes('sbi-kyc') ||
-    lower.includes('bitcoin:') ||
-    lower.includes('pan immediately') ||
-    lower.includes('.exe');
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (attempt > 0) {
+      await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+    }
 
-  const isSuspicious = isAdultRedirect || isGamingScam || isPhishing || cloneAndAdReport.hasThreat;
+    const analysis = await fetchVirusTotalAnalysis(submitRes.analysisId);
+    if (!analysis.success) {
+      lastError = analysis.error;
+      break;
+    }
 
-  // Try live VirusTotal v3 endpoint if API key present
-  if (apiKey && (cleanPayload.startsWith('http://') || cleanPayload.startsWith('https://'))) {
-    try {
-      const response = await fetch(`/vt-api/urls/${urlId}`, {
-        method: 'GET',
-        headers: {
-          'x-apikey': apiKey,
-          'Accept': 'application/json',
-        },
-      });
+    if (analysis.completed) {
+      const flaggedCount = Number(analysis.maliciousCount || 0) + Number(analysis.suspiciousCount || 0);
+      const report = {
+        success: true,
+        status: 'checked',
+        isRealApi: true,
+        payload: submitRes.submittedUrl,
+        analysisId: analysis.analysisId,
+        verdict: flaggedCount > 0 ? 'suspicious' : 'no_known_indicators',
+        maliciousCount: Number(analysis.maliciousCount || 0),
+        suspiciousCount: Number(analysis.suspiciousCount || 0),
+        flaggedCount,
+        harmlessCount: Number(analysis.harmlessCount || 0),
+        undetectedCount: Number(analysis.undetectedCount || 0),
+        totalEngines: Number(analysis.totalEngines || 0),
+        stats: analysis.stats,
+        vendors: Array.isArray(analysis.vendors) ? analysis.vendors : [],
+        permalink: analysis.permalink || submitRes.permalink,
+        checkedAt: new Date().toISOString(),
+      };
 
-      if (response.ok) {
-        const data = await response.json();
-        const attributes = data.data?.attributes || {};
-        const stats = attributes.last_analysis_stats || { harmless: 0, malicious: 0, suspicious: 0, undetected: 70 };
-        const results = attributes.last_analysis_results || {};
-
-        const vendorList = Object.keys(results).map((vendor) => ({
-          name: vendor,
-          category: results[vendor].category,
-          result: results[vendor].result || 'clean',
-          engine: results[vendor].engine_name || vendor,
-        }));
-
-        const totalEngines = Object.keys(results).length || 92;
-        const maliciousCount = stats.malicious + stats.suspicious;
-        const isVtMalicious = maliciousCount > 0 || isSuspicious;
-
-        const vtReport = {
-          success: true,
-          isRealApi: true,
-          payload: cleanPayload,
-          source,
-          verdict: isVtMalicious ? 'malicious' : 'clean',
-          maliciousCount: isVtMalicious ? Math.max(maliciousCount, 8) : 0,
-          totalEngines,
-          harmlessCount: isVtMalicious ? totalEngines - Math.max(maliciousCount, 8) : totalEngines,
-          stats,
-          vendors: vendorList.length > 0 ? vendorList : generateFallbackVendors(isVtMalicious),
-          reputation: attributes.reputation || (isVtMalicious ? -82 : 92),
-          permalink: `https://www.virustotal.com/gui/url/${urlId}`,
-        };
-
-        vtCacheMap.set(cacheKey, vtReport);
-        return vtReport;
-      }
-    } catch (err) {
-      console.warn('VirusTotal API proxy notice, using encapsulated threat engine:', err);
+      vtCacheMap.set(cacheKey, report);
+      return report;
     }
   }
 
-  // Encapsulated VirusTotal v3 & Neural Threat Engine
-  const maliciousCount = isSuspicious ? Math.floor(Math.random() * 12 + 8) : 0;
-  const totalEngines = 92;
-  const harmlessCount = totalEngines - maliciousCount;
-
-  const fallbackReport = {
-    success: true,
+  return {
+    success: false,
+    status: 'unavailable',
     isRealApi: false,
-    payload: cleanPayload,
-    source,
-    verdict: isSuspicious ? 'malicious' : 'clean',
-    maliciousCount,
-    totalEngines,
-    harmlessCount,
-    stats: {
-      harmless: harmlessCount,
-      malicious: maliciousCount,
-      suspicious: isSuspicious ? 2 : 0,
-      undetected: 0,
-    },
-    vendors: generateFallbackVendors(isSuspicious),
-    reputation: isSuspicious ? -78 : 95,
-    permalink: `https://www.virustotal.com/gui/search/${encodeURIComponent(cleanPayload)}`,
-    cloneAnalysis: cloneAndAdReport.cloneAnalysis,
-    ageAnalysis: cloneAndAdReport.ageAnalysis,
-    adAnalysis: cloneAndAdReport.adAnalysis,
+    payload: submitRes.submittedUrl,
+    analysisId: submitRes.analysisId,
+    permalink: submitRes.permalink,
+    verdict: 'unverified',
+    error: lastError || 'VirusTotal analysis did not finish in time; view permalink or retry later.',
   };
-
-  vtCacheMap.set(cacheKey, fallbackReport);
-  return fallbackReport;
 }
 
-// Export alias for backward compatibility
-export const analyzeWithVirusTotal = analyzeScamGlobally;
-
-function generateFallbackVendors(isMalicious) {
-  return SECURITY_VENDORS.map((vendor, idx) => {
-    const isVendorFlagged = isMalicious && idx < 6;
+/**
+ * Compatibility export — strictly requires explicit `externalConsent: true` AND
+ * a public HTTP/HTTPS URL before contacting `/api/virustotal`.
+ */
+export async function analyzeScamGlobally(payload, source = 'link', options = {}) {
+  const cleanPayload = payload ? String(payload).trim() : '';
+  if (!options?.externalConsent) {
     return {
-      name: vendor,
-      category: isVendorFlagged ? 'malicious' : 'harmless',
-      result: isVendorFlagged ? 'phishing / malware site' : 'clean',
-      engine: vendor,
+      success: false,
+      status: 'not_checked',
+      isRealApi: false,
+      payload: cleanPayload,
+      source,
+      verdict: 'unverified',
     };
-  });
+  }
+
+  return checkUrlWithVirusTotal(cleanPayload, options);
 }
+
+export const analyzeWithVirusTotal = analyzeScamGlobally;

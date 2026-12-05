@@ -44,7 +44,7 @@ const ScannerPanel = ({ onScanResult }) => {
             </h3>
           </div>
           <span className="cyber-telemetry-badge shrink-0">
-            [92 ENGINES SYNCED]
+            [LOCAL RULES · VT READY]
           </span>
         </div>
 
