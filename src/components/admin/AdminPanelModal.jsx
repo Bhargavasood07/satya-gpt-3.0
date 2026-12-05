@@ -3,10 +3,14 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Lock, Key, Shield, Database, Trash2, Download, CheckCircle2, AlertTriangle, X, Eye, EyeOff, Server, KeyRound } from 'lucide-react';
 import { secureStorage } from '../../utils/securityGuard';
 
+const DEFAULT_ADMIN_PASSCODE = 'bhargava07';
+const ADMIN_PASSCODE_KEY = 'admin_master_passcode_v2';
+
 export default function AdminPanelModal({ isOpen, onClose, events = [], metrics }) {
   // Read Master Passcode from encrypted secureStorage or fallback to default
   const [masterPasscode, setMasterPasscode] = useState(() => {
-    return secureStorage.getItem('admin_master_passcode') || 'bhargava07';
+    secureStorage.removeItem('admin_master_passcode');
+    return secureStorage.getItem(ADMIN_PASSCODE_KEY) || DEFAULT_ADMIN_PASSCODE;
   });
 
   const [isAuthenticated, setIsAuthenticated] = useState(() => {
@@ -25,7 +29,7 @@ export default function AdminPanelModal({ isOpen, onClose, events = [], metrics 
 
   const handleLogin = (e) => {
     e.preventDefault();
-    if (passcode === masterPasscode) {
+    if (passcode.trim() === masterPasscode) {
       setIsAuthenticated(true);
       secureStorage.setItem('admin_session_active', true);
       setAuthError('');
@@ -42,22 +46,23 @@ export default function AdminPanelModal({ isOpen, onClose, events = [], metrics 
 
   const handleChangePasscode = (e) => {
     e.preventDefault();
-    if (currentPassInput !== masterPasscode) {
+    if (currentPassInput.trim() !== masterPasscode) {
       setChangePassStatus({ type: 'error', text: 'Current passcode is incorrect!' });
       return;
     }
-    if (!newPassInput || newPassInput.length < 4) {
+    const nextPasscode = newPassInput.trim();
+    if (!nextPasscode || nextPasscode.length < 4) {
       setChangePassStatus({ type: 'error', text: 'New passcode must be at least 4 characters!' });
       return;
     }
-    if (newPassInput !== confirmPassInput) {
+    if (nextPasscode !== confirmPassInput.trim()) {
       setChangePassStatus({ type: 'error', text: 'New passcodes do not match!' });
       return;
     }
 
     // Update and persist new passcode
-    setMasterPasscode(newPassInput);
-    secureStorage.setItem('admin_master_passcode', newPassInput);
+    setMasterPasscode(nextPasscode);
+    secureStorage.setItem(ADMIN_PASSCODE_KEY, nextPasscode);
     setChangePassStatus({ type: 'success', text: 'Master Admin Passcode updated successfully!' });
     setCurrentPassInput('');
     setNewPassInput('');
