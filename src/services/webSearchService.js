@@ -4,36 +4,44 @@
  * Guarantees real clickable website links & real-time search results for ANY query
  */
 
+const searchCacheMap = new Map();
+const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+
 export const searchWeb = async (query) => {
   if (!query || !query.trim()) return { success: false, results: [], summary: '' };
 
   const cleanQuery = query.trim();
   const lowerQuery = cleanQuery.toLowerCase();
 
+  const cached = searchCacheMap.get(lowerQuery);
+  if (cached && Date.now() - cached.cachedAt < SEARCH_CACHE_TTL_MS) {
+    return cached.data;
+  }
+
   const results = [];
 
-  // 1. Check for Popular Website / Direct Domain Queries (e.g. 'google', 'youtube', 'sbi', 'github', 'wikipedia')
+  // 1. Check for Popular Website / Direct Domain Queries
   const directSiteMatches = getDirectSiteMatches(lowerQuery);
   if (directSiteMatches.length > 0) {
     results.push(...directSiteMatches);
   }
 
-  // 2. Fetch Live Real-Time Web Search Results via Wikipedia CORS API (origin=*)
+  // 2. Fetch Live Web Search Results via Wikipedia CORS API (3.5s AbortController timeout)
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
   try {
     const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQuery)}&format=json&origin=*`;
-    const response = await fetch(wikiUrl);
+    const response = await fetch(wikiUrl, { signal: controller.signal });
     
     if (response.ok) {
       const data = await response.json();
       const searchItems = data.query?.search || [];
 
       searchItems.slice(0, 6).forEach((item) => {
-        // Strip HTML tags from snippet
         const cleanSnippet = item.snippet.replace(/<\/?[^>]+(>|$)/g, '');
         const pageTitle = item.title;
         const pageUrl = `https://en.wikipedia.org/wiki/${encodeURIComponent(pageTitle.replace(/ /g, '_'))}`;
 
-        // Avoid duplicate titles
         if (!results.some(r => r.url === pageUrl)) {
           results.push({
             title: `${pageTitle} — Official Encyclopedia Entry`,
@@ -45,7 +53,9 @@ export const searchWeb = async (query) => {
       });
     }
   } catch (err) {
-    console.warn('Live Wiki search notice:', err);
+    console.warn('Live Wiki search notice:', err?.name || err);
+  } finally {
+    clearTimeout(timer);
   }
 
   // 3. Fallback/Supplement with Curated Cyber & Tech Web Knowledge Base if results are few
@@ -59,12 +69,13 @@ export const searchWeb = async (query) => {
   }
 
   const summary = generateSearchSummary(results, cleanQuery);
-
-  return {
+  const payload = {
     success: true,
     results,
     summary
   };
+  searchCacheMap.set(lowerQuery, { cachedAt: Date.now(), data: payload });
+  return payload;
 };
 
 export const generateSearchSummary = (results, query) => {

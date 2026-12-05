@@ -65,6 +65,9 @@ export default defineConfig(({ mode }) => {
             if (normalizedId.includes('node_modules/i18next') || normalizedId.includes('node_modules/react-i18next')) {
               return 'vendor-i18n';
             }
+            if (normalizedId.includes('node_modules/html5-qrcode')) {
+              return 'vendor-qr';
+            }
             if (normalizedId.includes('node_modules/lucide-react')) {
               return 'vendor-icons';
             }

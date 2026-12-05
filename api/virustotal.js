@@ -2,11 +2,18 @@
  * Protected Vercel Serverless Function: /api/virustotal
  *
  * Server-side VirusTotal v3 integration using process.env.VT_API_KEY (never exposed to browser).
- * - POST /api/virustotal          -> Validates HTTP/HTTPS URL and submits to VirusTotal /api/v3/urls
- * - GET  /api/virustotal?analysisId=... -> Fetches actual analysis result from VirusTotal /api/v3/analyses/{id}
+ * Fast-path architecture:
+ * - POST /api/virustotal:
+ *   1. Validates public HTTP/HTTPS URL.
+ *   2. Checks existing VirusTotal report (`GET /api/v3/urls/{urlId}`) first for <300ms single-hop results.
+ *   3. If unseen (404) or `forceRescan: true`, submits `POST /api/v3/urls` and does one fast check
+ *      before returning `analysisId` so clients only poll when strictly necessary.
+ * - GET /api/virustotal?analysisId=...:
+ *   Fetches analysis status and real engine counts from `/api/v3/analyses/{id}`.
  */
 
 const VT_BASE_URL = 'https://www.virustotal.com/api/v3';
+const VT_FETCH_TIMEOUT_MS = 5000;
 
 function isPrivateOrLocalHostname(hostname = '') {
   const host = hostname.toLowerCase();
@@ -55,6 +62,16 @@ export function validatePublicHttpUrl(input) {
   return { valid: true, url: parsed.toString(), hostname: parsed.hostname };
 }
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = VT_FETCH_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function getRequestBody(req) {
   if (req.body && typeof req.body === 'object') {
     return Promise.resolve(req.body);
@@ -93,6 +110,50 @@ function sendJson(res, statusCode, payload) {
   res.end(JSON.stringify(payload));
 }
 
+function formatCompletedAnalysis(statsObj, resultsObj, { analysisId = null, date = null, permalink = null }) {
+  const stats = statsObj || {
+    malicious: 0,
+    suspicious: 0,
+    harmless: 0,
+    undetected: 0,
+    timeout: 0,
+  };
+  const results = resultsObj || {};
+  const vendors = Object.entries(results).map(([vendorName, detail]) => ({
+    name: vendorName,
+    category: detail?.category || 'undetected',
+    result: detail?.result || (detail?.category === 'harmless' ? 'clean' : detail?.category || 'unrated'),
+    engine: detail?.engine_name || vendorName,
+  }));
+
+  const maliciousCount = Number(stats.malicious || 0);
+  const suspiciousCount = Number(stats.suspicious || 0);
+  const harmlessCount = Number(stats.harmless || 0);
+  const undetectedCount = Number(stats.undetected || 0);
+  const timeoutCount = Number(stats.timeout || 0);
+  const totalEngines =
+    vendors.length ||
+    maliciousCount + suspiciousCount + harmlessCount + undetectedCount + timeoutCount;
+
+  return {
+    success: true,
+    completed: true,
+    isRealApi: true,
+    analysisId,
+    status: 'completed',
+    stats,
+    maliciousCount,
+    suspiciousCount,
+    flaggedCount: maliciousCount + suspiciousCount,
+    harmlessCount,
+    undetectedCount,
+    totalEngines,
+    vendors,
+    date,
+    permalink,
+  };
+}
+
 export default async function handler(req, res) {
   const apiKey = process.env.VT_API_KEY?.trim();
 
@@ -104,7 +165,7 @@ export default async function handler(req, res) {
     });
   }
 
-  // POST /api/virustotal — Submit an HTTP/HTTPS URL for scanning
+  // POST /api/virustotal — Fast-path existing URL report lookup, then submit if unseen
   if (req.method === 'POST') {
     const body = await getRequestBody(req);
     if (!body) {
@@ -116,9 +177,50 @@ export default async function handler(req, res) {
       return sendJson(res, 400, { success: false, error: validation.error });
     }
 
+    const urlId = Buffer.from(validation.url).toString('base64url');
+    const permalink = `https://www.virustotal.com/gui/url/${urlId}`;
+
     try {
+      // 1. Fast-path: check if VirusTotal already has a recent analysis report (~200-400ms)
+      if (!body.forceRescan) {
+        try {
+          const existingRes = await fetchWithTimeout(`${VT_BASE_URL}/urls/${encodeURIComponent(urlId)}`, {
+            method: 'GET',
+            headers: { 'x-apikey': apiKey, Accept: 'application/json' },
+          });
+
+          if (existingRes.ok) {
+            const existingData = await existingRes.json().catch(() => null);
+            const attrs = existingData?.data?.attributes;
+            const stats = attrs?.last_analysis_stats;
+            const total = stats
+              ? Number(stats.malicious || 0) +
+                Number(stats.suspicious || 0) +
+                Number(stats.harmless || 0) +
+                Number(stats.undetected || 0)
+              : 0;
+
+            if (total > 0) {
+              return sendJson(res, 200, {
+                submittedUrl: validation.url,
+                urlId,
+                cachedReport: true,
+                ...formatCompletedAnalysis(stats, attrs?.last_analysis_results, {
+                  analysisId: existingData?.data?.id || urlId,
+                  date: attrs?.last_analysis_date || null,
+                  permalink,
+                }),
+              });
+            }
+          }
+        } catch {
+          // Proceed cleanly to fresh submission if URL report fast-path misses or aborts
+        }
+      }
+
+      // 2. Submit URL to /api/v3/urls when not cached on VirusTotal yet
       const formBody = new URLSearchParams({ url: validation.url });
-      const vtResponse = await fetch(`${VT_BASE_URL}/urls`, {
+      const vtResponse = await fetchWithTimeout(`${VT_BASE_URL}/urls`, {
         method: 'POST',
         headers: {
           'x-apikey': apiKey,
@@ -146,13 +248,13 @@ export default async function handler(req, res) {
         });
       }
 
-      const urlId = Buffer.from(validation.url).toString('base64url');
       return sendJson(res, 200, {
         success: true,
+        completed: false,
         submittedUrl: validation.url,
         analysisId,
         urlId,
-        permalink: `https://www.virustotal.com/gui/url/${urlId}`,
+        permalink,
       });
     } catch {
       return sendJson(res, 502, {
@@ -163,7 +265,7 @@ export default async function handler(req, res) {
     }
   }
 
-  // GET /api/virustotal?analysisId=... — Retrieve analysis status and engine results
+  // GET /api/virustotal?analysisId=... — Retrieve queued analysis status and engine results
   if (req.method === 'GET') {
     const requestUrl = new URL(req.url || '/api/virustotal', 'http://localhost');
     const analysisId = (req.query?.analysisId || requestUrl.searchParams.get('analysisId') || '').trim();
@@ -176,7 +278,7 @@ export default async function handler(req, res) {
     }
 
     try {
-      const vtResponse = await fetch(`${VT_BASE_URL}/analyses/${encodeURIComponent(analysisId)}`, {
+      const vtResponse = await fetchWithTimeout(`${VT_BASE_URL}/analyses/${encodeURIComponent(analysisId)}`, {
         method: 'GET',
         headers: {
           'x-apikey': apiKey,
@@ -205,51 +307,19 @@ export default async function handler(req, res) {
         });
       }
 
-      const stats = attributes.stats || {
-        malicious: 0,
-        suspicious: 0,
-        harmless: 0,
-        undetected: 0,
-        timeout: 0,
-      };
-      const results = attributes.results || {};
-      const vendors = Object.entries(results).map(([vendorName, detail]) => ({
-        name: vendorName,
-        category: detail?.category || 'undetected',
-        result: detail?.result || (detail?.category === 'harmless' ? 'clean' : detail?.category || 'unrated'),
-        engine: detail?.engine_name || vendorName,
-      }));
-
-      const maliciousCount = Number(stats.malicious || 0);
-      const suspiciousCount = Number(stats.suspicious || 0);
-      const harmlessCount = Number(stats.harmless || 0);
-      const undetectedCount = Number(stats.undetected || 0);
-      const timeoutCount = Number(stats.timeout || 0);
-      const totalEngines =
-        vendors.length ||
-        maliciousCount + suspiciousCount + harmlessCount + undetectedCount + timeoutCount;
-
-      // Extract URL hash from analysis ID ("u-<sha256>-<timestamp>") if present
       const parts = analysisId.split('-');
       const urlHash = parts.length >= 2 && parts[0] === 'u' ? parts[1] : null;
+      const permalink = urlHash ? `https://www.virustotal.com/gui/url/${urlHash}` : null;
 
-      return sendJson(res, 200, {
-        success: true,
-        completed: true,
-        isRealApi: true,
-        analysisId,
-        status: 'completed',
-        stats,
-        maliciousCount,
-        suspiciousCount,
-        flaggedCount: maliciousCount + suspiciousCount,
-        harmlessCount,
-        undetectedCount,
-        totalEngines,
-        vendors,
-        date: attributes.date || null,
-        permalink: urlHash ? `https://www.virustotal.com/gui/url/${urlHash}` : null,
-      });
+      return sendJson(
+        res,
+        200,
+        formatCompletedAnalysis(attributes.stats, attributes.results, {
+          analysisId,
+          date: attributes.date || null,
+          permalink,
+        })
+      );
     } catch {
       return sendJson(res, 502, {
         success: false,

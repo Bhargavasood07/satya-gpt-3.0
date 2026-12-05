@@ -1,4 +1,4 @@
-import React, { useState, useMemo, lazy, Suspense } from 'react';
+import React, { useState, useMemo, useEffect, lazy, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ScanLine, Camera, QrCode, Link, MessageSquare, Shield, Loader2 } from 'lucide-react';
 import LinkChecker from './LinkChecker';
@@ -6,8 +6,11 @@ import TextChecker from './TextChecker';
 import ErrorBoundary from '../common/ErrorBoundary';
 import { useChildMode } from '../../context/ChildModeContext';
 
-const QRScanner = lazy(() => import('./QRScanner'));
-const CameraFeed = lazy(() => import('./CameraFeed'));
+const loadQRScanner = () => import('./QRScanner');
+const loadCameraFeed = () => import('./CameraFeed');
+
+const QRScanner = lazy(loadQRScanner);
+const CameraFeed = lazy(loadCameraFeed);
 
 const ScannerPanel = ({ onScanResult }) => {
   const { t, i18n } = useTranslation();
@@ -18,9 +21,26 @@ const ScannerPanel = ({ onScanResult }) => {
   const tabs = useMemo(() => [
     { id: 'link', label: t('scanner.linkTab', 'Link Scanner'), icon: Link },
     { id: 'text', label: t('scanner.textTab', 'SMS / Text'), icon: MessageSquare },
-    { id: 'qr', label: t('scanner.qrTab', 'QR Code'), icon: QrCode },
-    { id: 'camera', label: t('scanner.cameraTab', 'Camera Scan'), icon: Camera },
+    { id: 'qr', label: t('scanner.qrTab', 'QR Code'), icon: QrCode, preload: loadQRScanner },
+    { id: 'camera', label: t('scanner.cameraTab', 'Camera Scan'), icon: Camera, preload: loadCameraFeed },
   ], [t]);
+
+  // Idle preload QR & Camera modules so switching tabs feels instantaneous
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    if ('requestIdleCallback' in window) {
+      const idleId = window.requestIdleCallback(() => {
+        loadQRScanner();
+        loadCameraFeed();
+      }, { timeout: 1500 });
+      return () => window.cancelIdleCallback(idleId);
+    }
+    const timer = setTimeout(() => {
+      loadQRScanner();
+      loadCameraFeed();
+    }, 600);
+    return () => clearTimeout(timer);
+  }, []);
 
   return (
     <div className="w-full flex flex-col bg-[var(--surface-card)] border border-[var(--border-default)] rounded-xl overflow-hidden shadow-2xl p-3.5 sm:p-5 font-mono space-y-4 cyber-bracket cyber-network-grid relative">
@@ -57,6 +77,9 @@ const ScannerPanel = ({ onScanResult }) => {
               <button
                 key={tab.id}
                 type="button"
+                onMouseEnter={() => tab.preload?.()}
+                onFocus={() => tab.preload?.()}
+                onTouchStart={() => tab.preload?.()}
                 onClick={() => setActiveTab(tab.id)}
                 className={`flex items-center justify-center gap-1.5 py-2 sm:py-1.5 px-2.5 sm:px-3 rounded-lg sm:rounded-full text-xs font-bold transition-all truncate flex-1 cursor-pointer ${
                   isActive
@@ -90,7 +113,7 @@ const ScannerPanel = ({ onScanResult }) => {
             <Suspense fallback={
               <div className="flex flex-col items-center justify-center py-12 gap-3 text-cyan-400">
                 <Loader2 size={24} className="animate-spin" />
-                <span className="text-xs">Initializing Optical QR Scanner Engine...</span>
+                <span className="text-xs">Loading Optical QR Scanner...</span>
               </div>
             }>
               <QRScanner onScanResult={onScanResult} />
@@ -100,7 +123,7 @@ const ScannerPanel = ({ onScanResult }) => {
             <Suspense fallback={
               <div className="flex flex-col items-center justify-center py-12 gap-3 text-cyan-400">
                 <Loader2 size={24} className="animate-spin" />
-                <span className="text-xs">Initializing Camera Hardware Stream...</span>
+                <span className="text-xs">Loading Camera Feed...</span>
               </div>
             }>
               <CameraFeed />

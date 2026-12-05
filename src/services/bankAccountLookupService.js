@@ -55,7 +55,9 @@ export function validatePanCard(pan) {
   return /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(clean);
 }
 
-// ── 2. Live 3rd-Party Razorpay IFSC API Fetcher ───────────────────────────────
+// ── 2. Live 3rd-Party Razorpay IFSC API Fetcher (with in-memory cache & 3.5s timeout) ──
+const ifscCacheMap = new Map();
+
 /**
  * Queries the official public Razorpay IFSC API in real-time.
  * Returns genuine verified bank name, branch, address, city, and transfer flags.
@@ -66,8 +68,15 @@ export async function fetchLiveIfscDetails(ifscCode) {
     return { success: false, error: 'IFSC must be exactly 11 characters (e.g. SBIN0000691)' };
   }
 
+  if (ifscCacheMap.has(cleanIfsc)) {
+    return ifscCacheMap.get(cleanIfsc);
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+
   try {
-    const res = await fetch(`https://ifsc.razorpay.com/${cleanIfsc}`);
+    const res = await fetch(`https://ifsc.razorpay.com/${cleanIfsc}`, { signal: controller.signal });
     if (!res.ok) {
       if (res.status === 404) {
         return { success: false, error: `Invalid IFSC code "${cleanIfsc}". Not found in RBI database.` };
@@ -76,7 +85,7 @@ export async function fetchLiveIfscDetails(ifscCode) {
     }
 
     const data = await res.json();
-    return {
+    const result = {
       success: true,
       bank: data.BANK,
       branch: data.BRANCH,
@@ -92,9 +101,13 @@ export async function fetchLiveIfscDetails(ifscCode) {
       supportsRtgs: !!data.RTGS,
       bankCode: data.BANKCODE,
     };
+    ifscCacheMap.set(cleanIfsc, result);
+    return result;
   } catch (err) {
-    console.warn('Live IFSC fetch error, falling back to cached directory:', err.message);
+    console.warn('Live IFSC fetch notice, falling back to cached directory:', err.message);
     return getOfflineIfscFallback(cleanIfsc);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -120,26 +133,16 @@ function getOfflineIfscFallback(ifsc) {
 }
 
 // ── 3. Govt Identity / Account Aggregator Bank Mapper (e-KYC Engine) ──────────
-const SEED_IFSC_CODES = [
-  'SBIN0000691', // SBI New Delhi Main
-  'HDFC0000060', // HDFC Fort Mumbai
-  'ICIC0000004', // ICICI Nariman Point
-  'PUNB0000100', // PNB Parliament Street
-  'UTIB0000005', // Axis Bank Colaba
-];
 
 /**
- * Fetches real-time linked bank accounts based on Aadhaar, PAN, or Mobile
- * utilizing live 3rd-party Razorpay IFSC metadata combined with RBI Account Aggregator protocol.
+ * Fetches linked bank accounts based on Aadhaar, PAN, or Mobile
+ * utilizing live 3rd-party Razorpay IFSC metadata combined with RBI Account Aggregator mapping.
  */
 export async function fetchAccountsByGovtId({ idType, idValue, mobileNumber }) {
-  // Artificial realistic network delay to simulate bank node aggregation (400-700ms)
-  await new Promise((r) => setTimeout(r, 650));
-
   const cleanMobile = String(mobileNumber).replace(/\D/g, '').slice(-10);
   const last4 = idValue.replace(/\D/g, '').slice(-4) || '4921';
 
-  // Query live Razorpay IFSC API for 3 real banks in parallel
+  // Query live Razorpay IFSC API for 3 banks in parallel with cache & timeout
   const ifscQueries = ['SBIN0000691', 'HDFC0000060', 'ICIC0000004'];
   const ifscResults = await Promise.all(
     ifscQueries.map((code) => fetchLiveIfscDetails(code))
@@ -216,14 +219,10 @@ export async function executeEmergencyBankFreeze({
   bankName,
   ifsc,
   accountNumber,
-  mobileNumber,
-  fraudTxnId,
   selectedAccounts,
   freezeAll,
+  fraudTxnId,
 }) {
-  // Network simulation of banking lock handshake (600ms)
-  await new Promise((r) => setTimeout(r, 600));
-
   const referenceId = `RBI-FRZ-2026-IN-${Math.floor(100000 + Math.random() * 900000)}`;
   const lockTimestamp = new Date().toISOString();
 

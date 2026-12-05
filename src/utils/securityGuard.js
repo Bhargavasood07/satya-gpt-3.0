@@ -61,18 +61,15 @@ export function initializeWebsiteSecurityGuard() {
   // 3. Browser Performance & Session Integrity Monitor
   // (Anti-debugger debugger trap removed to prevent browser event loop freezing and cursor stutter)
 
-  // 4. Console Purge & Intellectual Property Warning Notice
-  setInterval(() => {
-    console.clear();
+  // 4. One-Time Intellectual Property Notice (avoids periodic console.clear timers)
+  try {
     console.log(
       '%c🛑 LEGAL NOTICE: SATYA-GPT PROPRIETARY INTELLECTUAL PROPERTY',
-      'color: #ef4444; font-size: 20px; font-weight: 800; font-family: monospace; background: #0b0f19; padding: 10px; border: 2px solid #ef4444;'
+      'color: #ef4444; font-size: 16px; font-weight: 800; font-family: monospace; background: #0b0f19; padding: 8px; border: 2px solid #ef4444;'
     );
-    console.log(
-      '%cThis application, architecture, UI/UX system, and threat intelligence algorithms are protected under the Indian Copyright Act (1957), Information Technology Act (2000), and International IP Laws. Unauthorized code extraction, cloning, or reverse engineering will result in legal prosecution under criminal law. Founder: Bhargava Sood.',
-      'color: #94a3b8; font-size: 12px; font-family: monospace;'
-    );
-  }, 2000);
+  } catch {
+    // Ignore console restrictions
+  }
 
   // 5. Disable Right-Click Context Menu Entirely (Anti-Inspect & Anti-Copy)
   document.addEventListener('contextmenu', (e) => {

@@ -23,25 +23,25 @@ import LiveScamTicker from './components/common/LiveScamTicker';
 import CyberAiChatbot from './components/chat/CyberAiChatbot';
 
 // Core In-View Components
-import EnterprisePartnershipModal from './components/common/EnterprisePartnershipModal';
-import GoldenHourEmergencyModal from './components/common/GoldenHourEmergencyModal';
-import TrustBadgeModal from './components/common/TrustBadgeModal';
-import FamilyShareModal from './components/common/FamilyShareModal';
-import GovtVerificationModal from './components/common/GovtVerificationModal';
-import IpProtectionModal from './components/common/IpProtectionModal';
-import SlideOutDrawerSidebar from './components/common/SlideOutDrawerSidebar';
 import HowItWorks from './components/common/HowItWorks';
 import RecentThreatsSection from './components/common/RecentThreatsSection';
 import TestimonialsSection from './components/common/TestimonialsSection';
-import CommandPaletteModal from './components/common/CommandPaletteModal';
 import SocTelemetryBento from './components/common/SocTelemetryBento';
-import LoginModal from './components/auth/LoginModal';
 import ErrorBoundary from './components/common/ErrorBoundary';
 import EnterpriseShowcaseBento from './components/common/EnterpriseShowcaseBento';
-import DeepDivePanel from './components/feed/DeepDivePanel';
-import MetricDetailModal from './components/feed/MetricDetailModal';
 
-// Code-split Heavy On-Demand Modals (Loaded only when user opens them)
+// Code-split Heavy On-Demand Modals & Panels (Loaded only when opened)
+const EnterprisePartnershipModal = lazy(() => import('./components/common/EnterprisePartnershipModal'));
+const GoldenHourEmergencyModal = lazy(() => import('./components/common/GoldenHourEmergencyModal'));
+const TrustBadgeModal = lazy(() => import('./components/common/TrustBadgeModal'));
+const FamilyShareModal = lazy(() => import('./components/common/FamilyShareModal'));
+const GovtVerificationModal = lazy(() => import('./components/common/GovtVerificationModal'));
+const IpProtectionModal = lazy(() => import('./components/common/IpProtectionModal'));
+const SlideOutDrawerSidebar = lazy(() => import('./components/common/SlideOutDrawerSidebar'));
+const CommandPaletteModal = lazy(() => import('./components/common/CommandPaletteModal'));
+const LoginModal = lazy(() => import('./components/auth/LoginModal'));
+const DeepDivePanel = lazy(() => import('./components/feed/DeepDivePanel'));
+const MetricDetailModal = lazy(() => import('./components/feed/MetricDetailModal'));
 const AdminPanelModal = lazy(() => import('./components/admin/AdminPanelModal'));
 const CyberThreatMapModal = lazy(() => import('./components/common/CyberThreatMapModal'));
 const AttackSimulatorModal = lazy(() => import('./components/common/AttackSimulatorModal'));
@@ -787,18 +787,22 @@ export default function App() {
         {/* ── Overlay Layer ─────────────────────────────── */}
         <AnimatePresence>
           {selectedEvent && (
-            <DeepDivePanel event={selectedEvent} onClose={() => setSelectedEvent(null)} />
+            <Suspense fallback={null}>
+              <DeepDivePanel event={selectedEvent} onClose={() => setSelectedEvent(null)} />
+            </Suspense>
           )}
         </AnimatePresence>
 
         <AnimatePresence>
           {activeMetricModal && isFounderSession && (
-            <MetricDetailModal
-              modalType={activeMetricModal}
-              onClose={() => setActiveMetricModal(null)}
-              metrics={metrics}
-              events={events}
-            />
+            <Suspense fallback={null}>
+              <MetricDetailModal
+                modalType={activeMetricModal}
+                onClose={() => setActiveMetricModal(null)}
+                metrics={metrics}
+                events={events}
+              />
+            </Suspense>
           )}
         </AnimatePresence>
 
@@ -811,11 +815,19 @@ export default function App() {
         </AnimatePresence>
 
         <AnimatePresence>
-          {isPartnerOpen && <EnterprisePartnershipModal onClose={() => setIsPartnerOpen(false)} />}
+          {isPartnerOpen && (
+            <Suspense fallback={null}>
+              <EnterprisePartnershipModal onClose={() => setIsPartnerOpen(false)} />
+            </Suspense>
+          )}
         </AnimatePresence>
 
         <AnimatePresence>
-          {isGovtVerificationOpen && <GovtVerificationModal onClose={() => setIsGovtVerificationOpen(false)} />}
+          {isGovtVerificationOpen && (
+            <Suspense fallback={null}>
+              <GovtVerificationModal onClose={() => setIsGovtVerificationOpen(false)} />
+            </Suspense>
+          )}
         </AnimatePresence>
 
         <AnimatePresence>
@@ -829,47 +841,55 @@ export default function App() {
         </AnimatePresence>
 
         <AnimatePresence>
-          {isIpProtectionOpen && <IpProtectionModal onClose={() => setIsIpProtectionOpen(false)} />}
+          {isIpProtectionOpen && (
+            <Suspense fallback={null}>
+              <IpProtectionModal onClose={() => setIsIpProtectionOpen(false)} />
+            </Suspense>
+          )}
         </AnimatePresence>
 
         <AnimatePresence>
           {isDrawerOpen && (
-            <SlideOutDrawerSidebar
-              isOpen={isDrawerOpen}
-              onClose={() => setIsDrawerOpen(false)}
-              activeTab={activeTab}
-              onTabChange={setActiveTab}
-              onOpenAdmin={handleOpenAdmin}
-              onOpenPartner={handleOpenPartner}
-              onOpenGovtVerification={() => setIsGovtVerificationOpen(true)}
-              onOpenThreatMap={() => setIsThreatMapOpen(true)}
-              onOpenBankFreeze={() => setIsEmergencyFreezeOpen(true)}
-              onOpenFamilyShare={() => setIsFamilyShareOpen(true)}
-              onOpenTrustBadge={() => setIsTrustBadgeOpen(true)}
-              onOpen1930Helpline={() => setIsHelplineOpen(true)}
-              onOpenSimulator={() => setIsSimulatorOpen(true)}
-              onOpenCalculator={() => setIsCalculatorOpen(true)}
-              onOpenForensics={() => setIsForensicsOpen(true)}
-              onOpenApiPlayground={() => setIsApiPlaygroundOpen(true)}
-              onOpenInvestorDataRoom={() => setIsInvestorDataRoomOpen(true)}
-              onOpenChat={handleToggleChat}
-              onInstallApp={installApp}
-              isAppInstalled={isInstalled}
-            />
+            <Suspense fallback={null}>
+              <SlideOutDrawerSidebar
+                isOpen={isDrawerOpen}
+                onClose={() => setIsDrawerOpen(false)}
+                activeTab={activeTab}
+                onTabChange={setActiveTab}
+                onOpenAdmin={handleOpenAdmin}
+                onOpenPartner={handleOpenPartner}
+                onOpenGovtVerification={() => setIsGovtVerificationOpen(true)}
+                onOpenThreatMap={() => setIsThreatMapOpen(true)}
+                onOpenBankFreeze={() => setIsEmergencyFreezeOpen(true)}
+                onOpenFamilyShare={() => setIsFamilyShareOpen(true)}
+                onOpenTrustBadge={() => setIsTrustBadgeOpen(true)}
+                onOpen1930Helpline={() => setIsHelplineOpen(true)}
+                onOpenSimulator={() => setIsSimulatorOpen(true)}
+                onOpenCalculator={() => setIsCalculatorOpen(true)}
+                onOpenForensics={() => setIsForensicsOpen(true)}
+                onOpenApiPlayground={() => setIsApiPlaygroundOpen(true)}
+                onOpenInvestorDataRoom={() => setIsInvestorDataRoomOpen(true)}
+                onOpenChat={handleToggleChat}
+                onInstallApp={installApp}
+                isAppInstalled={isInstalled}
+              />
+            </Suspense>
           )}
         </AnimatePresence>
 
         <AnimatePresence>
           {isEmergencyFreezeOpen && (
-            <ErrorBoundary inline title="Emergency Freeze Protected" onReset={() => setIsEmergencyFreezeOpen(false)}>
-              <GoldenHourEmergencyModal
-                onClose={() => setIsEmergencyFreezeOpen(false)}
-                onOpen1930Helpline={(dossier) => {
-                  setHelplineDossier(dossier);
-                  setIsHelplineOpen(true);
-                }}
-              />
-            </ErrorBoundary>
+            <Suspense fallback={null}>
+              <ErrorBoundary inline title="Emergency Freeze Protected" onReset={() => setIsEmergencyFreezeOpen(false)}>
+                <GoldenHourEmergencyModal
+                  onClose={() => setIsEmergencyFreezeOpen(false)}
+                  onOpen1930Helpline={(dossier) => {
+                    setHelplineDossier(dossier);
+                    setIsHelplineOpen(true);
+                  }}
+                />
+              </ErrorBoundary>
+            </Suspense>
           )}
         </AnimatePresence>
 
@@ -888,15 +908,27 @@ export default function App() {
         </AnimatePresence>
 
         <AnimatePresence>
-          {isTrustBadgeOpen && <TrustBadgeModal onClose={() => setIsTrustBadgeOpen(false)} />}
+          {isTrustBadgeOpen && (
+            <Suspense fallback={null}>
+              <TrustBadgeModal onClose={() => setIsTrustBadgeOpen(false)} />
+            </Suspense>
+          )}
         </AnimatePresence>
 
         <AnimatePresence>
-          {isFamilyShareOpen && <FamilyShareModal onClose={() => setIsFamilyShareOpen(false)} />}
+          {isFamilyShareOpen && (
+            <Suspense fallback={null}>
+              <FamilyShareModal onClose={() => setIsFamilyShareOpen(false)} />
+            </Suspense>
+          )}
         </AnimatePresence>
 
         <AnimatePresence>
-          {isLoginModalOpen && <LoginModal onClose={closeLoginModal} />}
+          {isLoginModalOpen && (
+            <Suspense fallback={null}>
+              <LoginModal onClose={closeLoginModal} />
+            </Suspense>
+          )}
         </AnimatePresence>
 
         {/* ── Enterprise & Investor Modals ── */}
@@ -966,29 +998,33 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        <CommandPaletteModal
-          isOpen={isCommandPaletteOpen}
-          onClose={() => setIsCommandPaletteOpen(false)}
-          onNavigate={setActiveTab}
-          onScanSample={handleScanResult}
-          onTriggerFreeze={() => setIsEmergencyFreezeOpen(true)}
-          onOpen1930Helpline={() => setIsHelplineOpen(true)}
-          onOpenThreatMap={() => setIsThreatMapOpen(true)}
-          onOpenSimulator={() => setIsSimulatorOpen(true)}
-          onOpenCalculator={() => setIsCalculatorOpen(true)}
-          onOpenForensics={() => setIsForensicsOpen(true)}
-          onOpenApiPlayground={() => setIsApiPlaygroundOpen(true)}
-          onOpenInvestorDataRoom={() => setIsInvestorDataRoomOpen(true)}
-          toggleTheme={toggleTheme}
-          currentTheme={theme}
-          toggleLanguage={() => {
-            const lang = i18n?.language || 'en';
-            i18n?.changeLanguage(lang.startsWith('hi') ? 'en' : 'hi');
-          }}
-          currentLanguage={i18n?.language}
-          toggleChildMode={toggleChildMode}
-          isChildMode={isChildMode}
-        />
+        {isCommandPaletteOpen && (
+          <Suspense fallback={null}>
+            <CommandPaletteModal
+              isOpen={isCommandPaletteOpen}
+              onClose={() => setIsCommandPaletteOpen(false)}
+              onNavigate={setActiveTab}
+              onScanSample={handleScanResult}
+              onTriggerFreeze={() => setIsEmergencyFreezeOpen(true)}
+              onOpen1930Helpline={() => setIsHelplineOpen(true)}
+              onOpenThreatMap={() => setIsThreatMapOpen(true)}
+              onOpenSimulator={() => setIsSimulatorOpen(true)}
+              onOpenCalculator={() => setIsCalculatorOpen(true)}
+              onOpenForensics={() => setIsForensicsOpen(true)}
+              onOpenApiPlayground={() => setIsApiPlaygroundOpen(true)}
+              onOpenInvestorDataRoom={() => setIsInvestorDataRoomOpen(true)}
+              toggleTheme={toggleTheme}
+              currentTheme={theme}
+              toggleLanguage={() => {
+                const lang = i18n?.language || 'en';
+                i18n?.changeLanguage(lang.startsWith('hi') ? 'en' : 'hi');
+              }}
+              currentLanguage={i18n?.language}
+              toggleChildMode={toggleChildMode}
+              isChildMode={isChildMode}
+            />
+          </Suspense>
+        )}
 
         <MobileNav activeTab={activeTab} onTabChange={setActiveTab} onOpenAdmin={handleOpenAdmin} />
         <CyberAiChatbot isOpen={isChatOpen} onToggle={handleToggleChat} />

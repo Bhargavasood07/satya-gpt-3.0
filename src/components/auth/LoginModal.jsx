@@ -133,9 +133,7 @@ const LoginModal = memo(({ onClose }) => {
   const [nameInput, setNameInput] = useState('');
   const [emailError, setEmailError] = useState('');
 
-  // Processing & Success feedback
-  const [isAuthenticating, setIsAuthenticating] = useState(false);
-  const [authStepMessage, setAuthStepMessage] = useState('');
+  // Success feedback (instant login with zero artificial wait)
   const [successInfo, setSuccessInfo] = useState(null);
 
   // Active target GitHub username to fetch
@@ -196,78 +194,54 @@ const LoginModal = memo(({ onClose }) => {
     };
   }, [targetGithubUser, viewMode]);
 
-  // Execute GitHub Auth with chosen ID
+  // Execute GitHub Auth with chosen ID immediately (zero artificial delay)
   const executeGithubLogin = useCallback((chosenAccount) => {
     const username = (chosenAccount?.login || targetGithubUser || 'Bhargavasood07').trim();
     const name = chosenAccount?.name || githubProfile.name || username;
     const avatar = chosenAccount?.avatar_url || githubProfile.avatar_url || `https://avatars.githubusercontent.com/${encodeURIComponent(username)}`;
 
-    setIsAuthenticating(true);
-    setAuthStepMessage(`Authenticating with GitHub ID: @${username}...`);
+    const profile = loginWithGitHub({
+      username,
+      name,
+      avatar,
+      email: `${username}@users.noreply.github.com`,
+      bio: chosenAccount?.bio || githubProfile.bio,
+      public_repos: chosenAccount?.public_repos ?? githubProfile.public_repos,
+      id: 'github_' + Date.now(),
+    });
 
-    setTimeout(() => {
-      setAuthStepMessage('Syncing developer telemetry & public keys...');
-      setTimeout(() => {
-        setAuthStepMessage('GitHub Developer Session Verified!');
-        const profile = loginWithGitHub({
-          username,
-          name,
-          avatar,
-          email: `${username}@users.noreply.github.com`,
-          bio: chosenAccount?.bio || githubProfile.bio,
-          public_repos: chosenAccount?.public_repos ?? githubProfile.public_repos,
-          id: 'github_' + Date.now(),
-        });
+    setSuccessInfo({
+      provider: 'github',
+      name: profile.name,
+      email: `@${username}`,
+    });
 
-        setIsAuthenticating(false);
-        setSuccessInfo({
-          provider: 'github',
-          name: profile.name,
-          email: `@${username}`,
-        });
-
-        setTimeout(() => {
-          if (onClose) onClose();
-        }, 900);
-      }, 500);
-    }, 450);
+    if (onClose) onClose();
   }, [targetGithubUser, githubProfile, loginWithGitHub, onClose]);
 
-  // Execute Google Auth with chosen ID
+  // Execute Google Auth with chosen ID immediately (zero artificial delay)
   const executeGoogleLogin = useCallback((chosenAccount) => {
     const finalEmail = (chosenAccount?.email || (isEnteringCustomGoogle ? customGoogleEmail : selectedGoogleEmail) || 'bhargavasood07@gmail.com').trim();
     const finalName = (chosenAccount?.name || (isEnteringCustomGoogle ? customGoogleName : lastGoogleName) || 'Bhargava Sood').trim();
     const finalAvatar = chosenAccount?.avatar || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(finalName)}&backgroundColor=4285F4&textColor=ffffff`;
 
-    setIsAuthenticating(true);
-    setAuthStepMessage(`Authenticating Google ID: ${finalEmail}...`);
+    const profile = loginWithGoogle({
+      email: finalEmail,
+      name: finalName,
+      avatar: finalAvatar,
+      id: 'google_' + Date.now(),
+    });
 
-    setTimeout(() => {
-      setAuthStepMessage('Exchanging OAuth 2.0 zero-trust token...');
-      setTimeout(() => {
-        setAuthStepMessage('Google ID Verified!');
-        const profile = loginWithGoogle({
-          email: finalEmail,
-          name: finalName,
-          avatar: finalAvatar,
-          id: 'google_' + Date.now(),
-        });
+    setSuccessInfo({
+      provider: 'google',
+      name: profile.name,
+      email: profile.email,
+    });
 
-        setIsAuthenticating(false);
-        setSuccessInfo({
-          provider: 'google',
-          name: profile.name,
-          email: profile.email,
-        });
-
-        setTimeout(() => {
-          if (onClose) onClose();
-        }, 900);
-      }, 500);
-    }, 450);
+    if (onClose) onClose();
   }, [isEnteringCustomGoogle, customGoogleEmail, selectedGoogleEmail, customGoogleName, lastGoogleName, loginWithGoogle, onClose]);
 
-  // Email Magic Link submission
+  // Email Magic Link submission (immediate)
   const handleEmailSubmit = (e) => {
     e.preventDefault();
     if (!emailInput || !emailInput.trim()) {
@@ -282,22 +256,14 @@ const LoginModal = memo(({ onClose }) => {
     }
 
     setEmailError('');
-    setIsAuthenticating(true);
-    setAuthStepMessage('Verifying Email Magic Link...');
+    const profile = loginWithEmail(emailInput.trim(), nameInput.trim());
+    setSuccessInfo({
+      provider: 'email',
+      name: profile.name,
+      email: profile.email,
+    });
 
-    setTimeout(() => {
-      const profile = loginWithEmail(emailInput.trim(), nameInput.trim());
-      setIsAuthenticating(false);
-      setSuccessInfo({
-        provider: 'email',
-        name: profile.name,
-        email: profile.email,
-      });
-
-      setTimeout(() => {
-        if (onClose) onClose();
-      }, 900);
-    }, 700);
+    if (onClose) onClose();
   };
 
   return (
@@ -321,7 +287,7 @@ const LoginModal = memo(({ onClose }) => {
         </button>
 
         {/* Back Button (when in sub-views) */}
-        {viewMode !== 'default' && !isAuthenticating && !successInfo && (
+        {viewMode !== 'default' && !successInfo && (
           <button
             onClick={() => setViewMode('default')}
             className="absolute top-3.5 left-3.5 p-1.5 rounded-lg text-[var(--text-muted)] hover:text-slate-100 hover:bg-[#0B0F19] transition-all flex items-center gap-1 text-xs cursor-pointer"
@@ -363,15 +329,6 @@ const LoginModal = memo(({ onClose }) => {
             : 'Choose your account or enter any ID to authenticate'}
         </p>
 
-        {/* Authenticating In-Progress Banner */}
-        {isAuthenticating && (
-          <div className="w-full p-4 bg-cyan-500/10 border border-cyan-500/40 rounded-xl flex flex-col items-center gap-2 text-cyan-300 animate-pulse my-4">
-            <Loader2 size={28} className="animate-spin text-cyan-400" />
-            <div className="font-bold text-xs">{authStepMessage}</div>
-            <div className="text-[10px] text-cyan-200/70">Establishing Zero-Trust SOC Handshake</div>
-          </div>
-        )}
-
         {/* Success Confirmation Toast */}
         {successInfo && (
           <div className="w-full p-4 bg-emerald-500/10 border border-emerald-500/40 rounded-xl flex flex-col items-center gap-2 text-emerald-300 animate-bounce my-4">
@@ -384,7 +341,7 @@ const LoginModal = memo(({ onClose }) => {
         )}
 
         {/* ── ACTIVE SESSION STATUS (when authenticated) ── */}
-        {!isAuthenticating && !successInfo && isAuthenticated && viewMode === 'default' && (
+        {!successInfo && isAuthenticated && viewMode === 'default' && (
           <div className="w-full p-3.5 bg-[#0B0F19] border border-emerald-500/40 rounded-xl flex items-center justify-between text-xs mb-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="relative w-8 h-8 rounded-full overflow-hidden shrink-0 border border-emerald-400/60 bg-emerald-950 flex items-center justify-center">
@@ -434,7 +391,7 @@ const LoginModal = memo(({ onClose }) => {
         )}
 
         {/* ── VIEW 1: DEFAULT LOGIN VIEW ── */}
-        {!isAuthenticating && !successInfo && viewMode === 'default' && (
+        {!successInfo && viewMode === 'default' && (
           <div className="w-full space-y-3.5">
             {/* Quick 1-Click Resume Last Used Account (Same ID the user used before) */}
             {lastUsedSession && (
@@ -581,7 +538,7 @@ const LoginModal = memo(({ onClose }) => {
         )}
 
         {/* ── VIEW 2: GITHUB ID SELECTION & CUSTOM LOGIN VIEW ── */}
-        {!isAuthenticating && !successInfo && viewMode === 'github' && (
+        {!successInfo && viewMode === 'github' && (
           <div className="w-full space-y-3 text-left">
             {/* 1. Account Selector List */}
             <div>
@@ -754,7 +711,7 @@ const LoginModal = memo(({ onClose }) => {
         )}
 
         {/* ── VIEW 3: GOOGLE ID SELECTION & CUSTOM LOGIN VIEW ── */}
-        {!isAuthenticating && !successInfo && viewMode === 'google' && (
+        {!successInfo && viewMode === 'google' && (
           <div className="w-full space-y-3 text-left">
             {/* 1. Account Selector List */}
             <div>
@@ -891,7 +848,7 @@ const LoginModal = memo(({ onClose }) => {
         )}
 
         {/* Guest Mode Link */}
-        {!isAuthenticating && !successInfo && (
+        {!successInfo && (
           <button
             type="button"
             onClick={() => {

@@ -155,8 +155,10 @@ export async function askKavachAi(
     systemPrompt += '\nNOTE: Child Safety Guard is ACTIVE in the app. Remind the user about family protection features.';
   }
 
-  // Encapsulated Live API Handler if valid key present
+  // Encapsulated Live API Handler if valid key present (with 5.5s timeout so chat never hangs)
   if (apiKey && apiKey.startsWith('nvapi-')) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5500);
     try {
       const messages = [
         { role: 'system', content: systemPrompt },
@@ -170,6 +172,7 @@ export async function askKavachAi(
           'Content-Type': 'application/json',
           Authorization: `Bearer ${apiKey}`,
         },
+        signal: controller.signal,
         body: JSON.stringify({
           model: 'nvidia/nemotron-3-ultra-550b-a55b',
           messages,
@@ -186,7 +189,9 @@ export async function askKavachAi(
         }
       }
     } catch (err) {
-      console.warn('Threat Engine notice, using encapsulated KAVACH engine:', err);
+      console.warn('Threat Engine notice, using encapsulated KAVACH engine:', err?.name || err);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
