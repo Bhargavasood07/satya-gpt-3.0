@@ -198,7 +198,7 @@ npm run build
 
 ## ⚖️ License & IP Protection
 
-© 2025 Bhargava Sood. All rights reserved.
+© 2026 Bhargava Sood. All rights reserved.
 
 This platform is protected under the **Indian Copyright Act (1957)** and **IT Act (2000)**.
 Unauthorized reproduction, distribution, or reverse-engineering of this source code is strictly prohibited.
